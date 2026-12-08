@@ -1,12 +1,12 @@
 ---
 name: testing
-description: Testing conventions for this project (Jest). Use when writing or changing unit or e2e tests, spec files, mocks, or test configuration.
+description: Wallet tests and integration verification.
 ---
 
 # Testing
 
-- Specs live only in the `tests/` directory, mirroring the source tree
-  (`tests/wallet/transfer.service.spec.ts`), never next to the code: one
-  folder shows at a glance which modules are covered.
-- Point Jest at it: `"rootDir": "."` and `"roots": ["<rootDir>/tests"]` in
-  the `jest` section of `package.json`.
+- Keep specs in tests/, mirroring src/.
+- Use the Node test runner with tsx for TypeScript tests.
+- npm test runs domain tests without external services.
+- npm run test:integration exercises the actual two-replica Compose stack and
+  PostgreSQL constraints using isolated fixture accounts, then removes fixtures.

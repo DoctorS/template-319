@@ -3,3 +3,5 @@
 /src/generated
 *.tsbuildinfo
 .env
+.vscode
+_tmp

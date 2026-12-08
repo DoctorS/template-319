@@ -1,0 +1,5 @@
+# Opt-in database access for local integration tests; not part of normal startup.
+services:
+  db:
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${TEST_DB_PORT:-55432}:5432"

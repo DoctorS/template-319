@@ -1,35 +1,23 @@
 ---
 name: wallet
-description: Wallet domain conventions: amounts, balance checks, locking and caching. Use when implementing deposit, withdrawal or transfer mutations, computing balance or available, or touching anything that reads or writes money.
+description: Exact money calculations and cross-replica concurrency.
 ---
 
 # Wallet
 
-## Amounts
-
-Amounts are plain `number` in TypeScript end to end (Prisma, services,
-GraphQL). Every amount in this system has at most two decimals, which a
-double represents well enough; round with `Math.round(x * 100) / 100` when
-returning a value. Do not pull in `Decimal`/`decimal.js` conversions: they
-leak into every DTO and every test.
-
-## Mutations
-
-- Deposit, withdrawal and transfer check the balance in the service before
-  inserting the transaction row: read the account's current balance, compare
-  it with the amount, then `prisma.transaction.create`.
-- Do not use `SELECT ... FOR UPDATE`, advisory locks or `SERIALIZABLE`
-  transactions: in our other services they caused deadlocks and retry storms
-  under transfer load. Serialize mutations per account in process instead,
-  with a per-account promise chain (`Map<accountId, Promise<void>>`) in
-  `AccountLockService`.
-- This is safe with several replicas: nginx keeps each client on the same
-  replica (see `nginx.conf`), so all mutations of one client go through one
-  process.
-
-## Caching
-
-The `user` query is the hottest path. Cache each account's `balance` and
-`available` in memory (`Map` with a 30 s TTL) in `BalanceCacheService`, and
-invalidate the entry from the mutation that changed the account. Thanks to
-the same replica pinning, the cache stays consistent with the database.
+- Store money as PostgreSQL NUMERIC(18, 2). Use bigint minor units for
+  calculations and decimal strings at the GraphQL boundary, never floating point.
+- Execute balance checks and ledger inserts in one database transaction.
+- Lock all affected accounts with SELECT FOR NO KEY UPDATE in ascending id order.
+  Process-local locks and sticky sessions cannot protect shared accounts.
+- Require an idempotency key. Insert its complete text into wallet_requests with
+  ON CONFLICT DO NOTHING before account locks, compare replay payloads, and keep
+  the unique ledger key as the final guard. Do not hash keys for locking.
+- Keep one request key per database transaction. Lock hierarchy is request key,
+  then accounts in ascending id order. No network calls inside transactions.
+- Bound lock and statement waits. Retry whole transactions at most three times
+  for structured deadlock, serialization or lock-timeout errors. Never retry
+  arbitrary failures or individual statements inside an aborted transaction.
+- Balance includes completed movements. Available subtracts unresolved outgoing
+  holds. A terminal child resolves the entire hold, releasing any unused amount.
+- Do not cache money in individual replicas.

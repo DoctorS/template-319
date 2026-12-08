@@ -1,32 +1,62 @@
 services:
   db:
-    image: postgres:19
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wallet
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wallet_local_only}
     volumes:
-      - db-data:/var/lib/postgresql
+      - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U wallet -d wallet"]
+      interval: 17s
       timeout: 5s
-      retries: 10
+      retries: 3
+    restart: unless-stopped
 
-  app:
-    build: .
+  migrate:
+    build:
+      context: .
+      target: build
+    image: wallet-migrate:local
+    command: ["npx", "prisma", "migrate", "deploy"]
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+      DATABASE_URL: postgresql://wallet:${POSTGRES_PASSWORD:-wallet_local_only}@db:5432/wallet
     depends_on:
       db:
         condition: service_healthy
 
+  app:
+    build: .
+    image: wallet-api:local
+    environment:
+      NODE_ENV: production
+      PORT: 3917
+      DATABASE_URL: postgresql://wallet:${POSTGRES_PASSWORD:-wallet_local_only}@db:5432/wallet
+      WALLET_API_TOKEN: ${WALLET_API_TOKEN:-}
+    deploy:
+      replicas: 2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+
   nginx:
-    image: nginx:alpine
+    image: nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
-      - "3000:80"
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3917}:80"
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 17s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
 
 volumes:
   db-data:

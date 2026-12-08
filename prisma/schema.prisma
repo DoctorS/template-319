@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  importFileExtension = "js"
+  output              = "../src/generated/prisma"
 }
 
 datasource db {
@@ -9,7 +10,7 @@ datasource db {
 
 model User {
   id       Int       @id @default(autoincrement())
-  name     String
+  name     String    @unique
   accounts Account[]
 
   @@map("users")
@@ -23,22 +24,27 @@ model Account {
   outgoing Transaction[] @relation("from")
   incoming Transaction[] @relation("to")
 
+  @@index([userId])
   @@map("accounts")
 }
 
 model Transaction {
-  id            Int               @id @default(autoincrement())
-  accountFromId Int?              @map("account_from")
-  accountToId   Int?              @map("account_to")
-  amount        Float
-  status        TransactionStatus
-  parentId      Int?              @map("parent_id")
-  createdAt     DateTime          @map("created_at") @db.Timestamptz(3)
-  accountFrom   Account?          @relation("from", fields: [accountFromId], references: [id])
-  accountTo     Account?          @relation("to", fields: [accountToId], references: [id])
-  parent        Transaction?      @relation("parent", fields: [parentId], references: [id])
-  children      Transaction[]     @relation("parent")
+  id             Int               @id @default(autoincrement())
+  accountFromId  Int?              @map("account_from")
+  accountToId    Int?              @map("account_to")
+  amount         Decimal           @db.Decimal(18, 2)
+  status         TransactionStatus
+  idempotencyKey String?           @unique @map("idempotency_key")
+  parentId       Int?              @map("parent_id")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  accountFrom    Account?          @relation("from", fields: [accountFromId], references: [id], onDelete: Restrict)
+  accountTo      Account?          @relation("to", fields: [accountToId], references: [id], onDelete: Restrict)
+  parent         Transaction?      @relation("parent", fields: [parentId], references: [id], onDelete: Restrict)
+  children       Transaction[]     @relation("parent")
 
+  @@index([accountFromId, createdAt, id])
+  @@index([accountToId, createdAt, id])
+  @@index([parentId])
   @@map("transactions")
 }
 
@@ -48,4 +54,14 @@ enum TransactionStatus {
   FAILED
 
   @@map("transaction_status")
+}
+
+// An insert on the exact unique key serializes requests before account locks.
+// This table deliberately has no account foreign keys: those would acquire
+// implicit account locks before the explicit ascending-id locking step.
+model WalletRequest {
+  key       String   @id @db.VarChar(128)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("wallet_requests")
 }
