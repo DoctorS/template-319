@@ -238,14 +238,17 @@ void test('three-account transfer cycles preserve balances without a lock cycle'
       ),
     ),
   );
-  const user = await wallet.getUser(prefix, 0);
-  assert.ok(user);
-  const balances = user.accounts.filter((account) => ids.includes(account.id));
+  const balances = await wallet.balances(prisma, ids);
   assert.equal(
-    balances.reduce((sum, account) => sum + minorUnits(account.balance), 0n),
+    balances.reduce(
+      (sum, account) => sum + minorUnits(account.balance.toFixed(2)),
+      0n,
+    ),
     minorUnits(before._sum.amount?.toFixed(2) ?? '0.00'),
   );
-  assert.ok(balances.every((account) => account.balance === account.available));
+  assert.ok(
+    balances.every((account) => account.balance.equals(account.available)),
+  );
 });
 
 void test('database constraints reject NaN even through raw SQL', async () => {

@@ -7,7 +7,10 @@ description: GraphQL schema and loading conventions.
 
 - Declare scalar types explicitly, especially integer ids and counts.
 - Use a Money scalar that accepts decimal strings and serializes exact strings.
-- Load a user and ledger relations in one repeatable-read transaction for a
-  consistent snapshot. Keep name matching exact and case sensitive.
+- Use @ResolveField and @Parent for nested data, with request-scoped DataLoader
+  batching. Let GraphQL handle selections, aliases, fragments and directives.
+- Keep name matching exact and case sensitive. Balance and available share one
+  SQL result per account within a request; writes remain atomic transactions.
 - Return monthly statistics grouped by month in UTC and currency.
-- Bound document size, depth and transaction history returned per account.
+- Use Apollo maxRecursiveSelections and request body limits instead of custom
+  AST traversal. Bound history with transactions(limit: 100), at most 500.

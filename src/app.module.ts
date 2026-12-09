@@ -3,10 +3,9 @@ import type { ApolloDriverConfig } from '@nestjs/apollo';
 import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
 import { PrismaModule } from './prisma/prisma.module.js';
-import { WalletResolver } from './wallet/wallet.resolver.js';
-import { WalletService } from './wallet/wallet.service.js';
+import { AppResolver } from './app.resolver.js';
+import { WalletModule } from './wallet/wallet.module.js';
 import { HealthController } from './health.controller.js';
-import { queryLimits } from './wallet/query-limits.js';
 
 @Module({
   imports: [
@@ -15,7 +14,7 @@ import { queryLimits } from './wallet/query-limits.js';
       autoSchemaFile: true,
       playground: false,
       introspection: process.env.NODE_ENV !== 'production',
-      validationRules: [queryLimits],
+      maxRecursiveSelections: 200,
       allowBatchedHttpRequests: false,
       includeStacktraceInErrorResponses: false,
       formatError: (error) =>
@@ -27,8 +26,9 @@ import { queryLimits } from './wallet/query-limits.js';
           : error,
     }),
     PrismaModule,
+    WalletModule,
   ],
   controllers: [HealthController],
-  providers: [WalletResolver, WalletService],
+  providers: [AppResolver],
 })
 export class AppModule {}

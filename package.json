@@ -1,7 +1,7 @@
 {
   "name": "template-319",
   "version": "0.0.1",
-  "description": "Exact, concurrent GraphQL wallet with two Docker Compose replicas",
+  "description": "",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
@@ -16,7 +16,7 @@
     "start:prod": "node dist/main.js",
     "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\" prisma.config.ts",
     "test": "tsx --test tests/wallet/*.spec.ts tests/prisma/*.spec.ts",
-    "test:integration": "tsx --test --test-concurrency=1 tests/integration/*.spec.ts"
+    "test:integration": "npm run build && tsx --test --test-concurrency=1 tests/integration/*.spec.ts"
   },
   "dependencies": {
     "@apollo/server": "^5.5.3",
@@ -28,6 +28,7 @@
     "@nestjs/platform-express": "^12.6.3",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "dataloader": "^2.2.3",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "graphql": "^16.15.0",
@@ -39,6 +40,7 @@
     "@eslint/js": "^9.18.0",
     "@nestjs/cli": "^12.0.15",
     "@nestjs/schematics": "^12.0.17",
+    "@nestjs/testing": "^12.6.3",
     "@types/express": "^5.0.6",
     "@types/node": "^24.0.0",
     "eslint": "^9.18.0",

@@ -395,7 +395,7 @@ void test('mutation validation and database constraints reject bad ledger entrie
     }),
   );
   const response = await gql(
-    '{ user(name: "Alice", transactionLimit: 0) { accounts { transactions { amount } } } }',
+    '{ user(name: "Alice") { accounts { transactions(limit: 0) { amount } } } }',
   );
   assert.ok(
     response.data?.user?.accounts.every(
@@ -403,8 +403,11 @@ void test('mutation validation and database constraints reject bad ledger entrie
     ),
   );
   assert.ok(
-    (await gql('{ user(name: "Alice", transactionLimit: 501) { name } }'))
-      .errors,
+    (
+      await gql(
+        '{ user(name: "Alice") { accounts { transactions(limit: 501) { id } } } }',
+      )
+    ).errors,
   );
 });
 

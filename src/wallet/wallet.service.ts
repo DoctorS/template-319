@@ -5,17 +5,19 @@ import type { Transaction } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { withTransactionRetry } from '../prisma/transaction-retry.js';
 import { minorUnits, money, positiveAmount } from './money.js';
-import type { WalletTransaction, WalletUser } from './wallet.types.js';
+import type { MonthlyStat, WalletTransaction } from './wallet.types.js';
 
 type Db = Prisma.TransactionClient;
-type BalanceRow = {
+export type BalanceRow = {
   id: number;
   currency: string;
   balance: Prisma.Decimal;
   available: Prisma.Decimal;
 };
-type HistoryRow = Transaction & { accountId: number };
+export type TransactionPage = { accountId: number; limit: number };
+type HistoryRow = Transaction & TransactionPage;
 type StatRow = {
+  userId: number;
   month: string;
   currency: string;
   income: Prisma.Decimal;
@@ -35,7 +37,7 @@ function receipt(row: Transaction): WalletTransaction {
 export class WalletService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private balances(db: Db, ids: number[]): Promise<BalanceRow[]> {
+  balances(db: Db, ids: readonly number[]): Promise<BalanceRow[]> {
     return db.$queryRaw<BalanceRow[]>(Prisma.sql`
       SELECT a.id, a.currency,
         COALESCE(s.balance, 0) AS balance,
@@ -55,79 +57,64 @@ export class WalletService {
     `);
   }
 
-  async getUser(
-    name: string,
-    transactionLimit: number,
-  ): Promise<WalletUser | null> {
+  findUser(name: string) {
     if (!name || name.length > 100)
       invalid('Name must contain 1 to 100 characters');
-    if (transactionLimit < 0 || transactionLimit > 500)
-      invalid('transactionLimit must be between 0 and 500');
-    return this.prisma.$transaction(
-      async (db) => {
-        const user = await db.user.findUnique({
-          where: { name },
-          include: { accounts: { orderBy: { id: 'asc' } } },
-        });
-        if (!user) return null;
-        if (!user.accounts.length)
-          return { ...user, accounts: [], monthlyStats: [] };
-        const balances = await this.balances(
-          db,
-          user.accounts.map((account) => account.id),
-        );
-        const history =
-          transactionLimit === 0
-            ? []
-            : await db.$queryRaw<HistoryRow[]>(Prisma.sql`
-        SELECT a.id AS "accountId", t.id, t.account_from AS "accountFromId",
-          t.account_to AS "accountToId", t.amount, t.status, t.parent_id AS "parentId",
-          t.created_at AS "createdAt", t.idempotency_key AS "idempotencyKey"
-        FROM accounts a CROSS JOIN LATERAL (
-          SELECT * FROM transactions WHERE account_from = a.id OR account_to = a.id
-          ORDER BY created_at DESC, id DESC LIMIT ${transactionLimit}
-        ) t WHERE a.user_id = ${user.id} ORDER BY a.id, t.created_at DESC, t.id DESC
-      `);
-        const stats = await db.$queryRaw<StatRow[]>(Prisma.sql`
-        SELECT to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
-          CASE WHEN dest.user_id = ${user.id} THEN dest.currency ELSE src.currency END AS currency,
-          SUM(CASE WHEN dest.user_id = ${user.id} THEN t.amount ELSE 0 END) AS income,
-          SUM(CASE WHEN src.user_id = ${user.id} THEN t.amount ELSE 0 END) AS expense,
-          count(*)::integer AS count
-        FROM transactions t
-        LEFT JOIN accounts src ON src.id = t.account_from
-        LEFT JOIN accounts dest ON dest.id = t.account_to
-        WHERE t.status = 'COMPLETED'
-          AND (src.user_id = ${user.id} OR dest.user_id = ${user.id})
-          AND NOT (COALESCE(src.user_id = ${user.id}, false) AND COALESCE(dest.user_id = ${user.id}, false))
-        GROUP BY 1, 2 ORDER BY 1, 2
-      `);
-        return {
-          id: user.id,
-          name: user.name,
-          accounts: balances.map((account) => ({
-            id: account.id,
-            currency: account.currency,
-            balance: account.balance.toFixed(2),
-            available: account.available.toFixed(2),
-            transactions: history
-              .filter((row) => row.accountId === account.id)
-              .map((row) => ({
-                ...receipt(row),
-                amount: money(
-                  (row.accountFromId === account.id ? -1n : 1n) *
-                    minorUnits(row.amount.toFixed(2)),
-                ),
-              })),
-          })),
-          monthlyStats: stats.map((stat) => ({
-            ...stat,
-            income: stat.income.toFixed(2),
-            expense: stat.expense.toFixed(2),
-          })),
-        };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    return this.prisma.user.findUnique({ where: { name } });
+  }
+
+  async transactions(
+    pages: readonly TransactionPage[],
+  ): Promise<WalletTransaction[][]> {
+    const rows = await this.prisma.$queryRaw<HistoryRow[]>(Prisma.sql`
+      SELECT p.account_id AS "accountId", p.page_limit AS "limit",
+        t.id, t.account_from AS "accountFromId", t.account_to AS "accountToId",
+        t.amount, t.status, t.parent_id AS "parentId", t.created_at AS "createdAt",
+        t.idempotency_key AS "idempotencyKey"
+      FROM (VALUES ${Prisma.join(pages.map((page) => Prisma.sql`(${page.accountId}::int, ${page.limit}::int)`))}) p(account_id, page_limit)
+      CROSS JOIN LATERAL (
+        SELECT * FROM transactions WHERE account_from = p.account_id OR account_to = p.account_id
+        ORDER BY created_at DESC, id DESC LIMIT p.page_limit
+      ) t ORDER BY t.created_at DESC, t.id DESC
+    `);
+    return pages.map((page) =>
+      rows
+        .filter(
+          (row) => row.accountId === page.accountId && row.limit === page.limit,
+        )
+        .map((row) => ({
+          ...receipt(row),
+          amount: money(
+            (row.accountFromId === page.accountId ? -1n : 1n) *
+              minorUnits(row.amount.toFixed(2)),
+          ),
+        })),
+    );
+  }
+
+  async monthlyStats(userIds: readonly number[]): Promise<MonthlyStat[][]> {
+    const rows = await this.prisma.$queryRaw<StatRow[]>(Prisma.sql`
+      SELECT u.id AS "userId", to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+        CASE WHEN dest.user_id = u.id THEN dest.currency ELSE src.currency END AS currency,
+        SUM(CASE WHEN dest.user_id = u.id THEN t.amount ELSE 0 END) AS income,
+        SUM(CASE WHEN src.user_id = u.id THEN t.amount ELSE 0 END) AS expense,
+        count(*)::integer AS count
+      FROM transactions t
+      LEFT JOIN accounts src ON src.id = t.account_from
+      LEFT JOIN accounts dest ON dest.id = t.account_to
+      JOIN users u ON u.id = src.user_id OR u.id = dest.user_id
+      WHERE t.status = 'COMPLETED' AND u.id IN (${Prisma.join(userIds)})
+        AND NOT (COALESCE(src.user_id = u.id, false) AND COALESCE(dest.user_id = u.id, false))
+      GROUP BY u.id, 2, 3 ORDER BY 2, 3
+    `);
+    return userIds.map((id) =>
+      rows
+        .filter((row) => row.userId === id)
+        .map((row) => ({
+          ...row,
+          income: row.income.toFixed(2),
+          expense: row.expense.toFixed(2),
+        })),
     );
   }
 

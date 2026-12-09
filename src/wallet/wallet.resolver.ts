@@ -1,19 +1,43 @@
-import { Args, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
+import {
+  Args,
+  Int,
+  Mutation,
+  Parent,
+  Query,
+  ResolveField,
+  Resolver,
+} from '@nestjs/graphql';
+import type { User } from '../generated/prisma/client.js';
+import { WalletLoader } from './wallet.loader.js';
 import { WalletService } from './wallet.service.js';
 import { MoneyScalar } from './money.scalar.js';
-import { WalletTransaction, WalletUser } from './wallet.types.js';
+import {
+  MonthlyStat,
+  WalletAccount,
+  WalletTransaction,
+  WalletUser,
+} from './wallet.types.js';
 
-@Resolver()
+@Resolver(() => WalletUser)
 export class WalletResolver {
-  constructor(private readonly wallet: WalletService) {}
+  constructor(
+    private readonly wallet: WalletService,
+    private readonly loader: WalletLoader,
+  ) {}
 
   @Query(() => WalletUser, { nullable: true })
-  user(
-    @Args('name') name: string,
-    @Args('transactionLimit', { type: () => Int, defaultValue: 100 })
-    transactionLimit: number,
-  ): Promise<WalletUser | null> {
-    return this.wallet.getUser(name, transactionLimit);
+  user(@Args('name') name: string) {
+    return this.wallet.findUser(name);
+  }
+
+  @ResolveField(() => [WalletAccount])
+  accounts(@Parent() user: User) {
+    return this.loader.accounts.load(user.id);
+  }
+
+  @ResolveField(() => [MonthlyStat])
+  monthlyStats(@Parent() user: User) {
+    return this.loader.monthlyStats.load(user.id);
   }
 
   @Mutation(() => WalletTransaction)
